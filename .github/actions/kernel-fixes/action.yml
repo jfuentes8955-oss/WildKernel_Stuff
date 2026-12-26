@@ -86,6 +86,14 @@ runs:
         sed -i 's/\s*vm_flags_clear(new_vma, VM_PAD_MASK);/                new_vma->vm_flags \&= ~VM_PAD_MASK;/' mm/mmap.c
         echo "MMAP_VM_FLAGS_FIX=true" >> "$GITHUB_ENV"
 
+    - name: 'Raise EROFS LZ4 in-place decompression margin to 65'
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      run: |
+        set -euo pipefail
+        python3 "${{ github.workspace }}/.github/scripts/patch-erofs-lz4-margin.py" .
+        echo "EROFS_LZ4_MARGIN_FIX=true" >> "$GITHUB_ENV"
+
     - name: 'Final Kernel Fixes Summary'
       shell: bash
       run: |
@@ -130,12 +138,8 @@ runs:
           echo "- mm/mmap.c VM_PAD_MASK fix: not applicable" >> "$SUMMARY_FILE"
         fi
 
-        if [[ "${SELINUX_HIDE_FIX:-not_applicable}" == patched:* ]]; then
-          echo "- selinux_hide.c 6.6+ pointer-bool fix: ${SELINUX_HIDE_FIX#patched:}" >> "$SUMMARY_FILE"
-        elif [ "${SELINUX_HIDE_FIX:-not_applicable}" = "not_needed" ]; then
-          echo "- selinux_hide.c 6.6+ pointer-bool fix: already patched / not needed" >> "$SUMMARY_FILE"
-        elif [ "${SELINUX_HIDE_FIX:-not_applicable}" = "skipped" ]; then
-          echo "- selinux_hide.c 6.6+ pointer-bool fix: skipped (<6.6)" >> "$SUMMARY_FILE"
+        if [ "${EROFS_LZ4_MARGIN_FIX:-not_applicable}" = "true" ]; then
+          echo "- EROFS LZ4 in-place decompression margin fix (+65): applied" >> "$SUMMARY_FILE"
         else
-          echo "- selinux_hide.c 6.6+ pointer-bool fix: not applicable" >> "$SUMMARY_FILE"
+          echo "- EROFS LZ4 in-place decompression margin fix (+65): not applicable" >> "$SUMMARY_FILE"
         fi

@@ -42,21 +42,11 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        # android17-6.18 has no upstream susfs4ksu branch (newest is
-        # gki-android16-6.12), so it runs a port of the 6.12 patch maintained in
-        # .github/actions/susfs/susfs618 - a materialised susfs4ksu tree that
-        # susfs-setup builds locally. Skipping the remote resolve here keeps a
-        # 6.18 dispatch from failing on an empty ref.
-        if [ "${{ inputs.version }}" = "android17-6.18" ]; then
-          echo "android17-6.18: no upstream SUSFS branch, using the local 6.12->6.18 port"
-          echo "commit=local-618" >> "$GITHUB_OUTPUT"
-          exit 0
-        fi
-        # KernelSU-Next (next) always uses the latest susfs4ksu gki branch tip so
-        # SUSFS stays API-matched to the always-latest KernelSU-Next tree. All
-        # other roots (kernelsu, bakasu, finasu, sukisu-ultra) use the pinned
-        # verified SUSFS commit.
-        if [ "${{ inputs.root_flavor }}" = "next" ]; then
+        if [ "${{ inputs.root_flavor }}" = "next" ] && [ "${{ inputs.version }}" = "android17-6.18" ]; then
+          BRANCH="gki-android16-6.12"
+          SUSFS_COMMIT="$(git ls-remote https://gitlab.com/simonpunk/susfs4ksu.git "refs/heads/${BRANCH}" | cut -f1)"
+          echo "KernelSU-Next: resolving SUSFS at latest on ${BRANCH} -> ${SUSFS_COMMIT}"
+        elif [ "${{ inputs.root_flavor }}" = "next" ]; then
           BRANCH="gki-${{ inputs.android_version }}-${{ inputs.kernel_version }}"
           SUSFS_COMMIT="$(git ls-remote https://gitlab.com/simonpunk/susfs4ksu.git "refs/heads/${BRANCH}" | cut -f1)"
           echo "KernelSU-Next: resolving SUSFS at latest on ${BRANCH} -> ${SUSFS_COMMIT}"
@@ -85,32 +75,14 @@ runs:
       run: |
         set -euo pipefail
         UPSTREAM="${{ github.workspace }}/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch"
-        # The KSU-side enable patch only touches the KernelSU tree, so it is not
-        # kernel-family specific - the seven susfs4ksu copies differ only in how
-        # far behind KernelSU each branch's authoring is. Six of them (all but
-        # 6.1) still describe the pre-#3996 selinux_hide.c layout and fail 6
-        # hunks against KernelSU 64833c0, while 6.1's was rewritten for it:
-        #
-        #   Hunk #1/#2/#3/#10/#13 FAILED at 1/16/24/284/325 (selinux_hide.c)
-        #
-        # So prefer our vendored copy of 6.1's patch, which dry-runs clean,
-        # and fall back to the family's own patch on any tree it does not fit.
-        VENDORED="${{ github.workspace }}/.github/patches/susfs-ksu/10_enable_susfs_for_ksu.patch"
-        PATCH="$UPSTREAM"
         [ -f "$UPSTREAM" ] || { echo "Missing 10_enable_susfs_for_ksu.patch at $UPSTREAM" >&2; exit 1; }
-        if [ -f "$VENDORED" ] && patch -p1 --dry-run --forward -f < "$VENDORED" >/dev/null 2>&1; then
-          PATCH="$VENDORED"
-          echo "[*] using the vendored SUSFS enable patch (applies clean to this KernelSU)"
-        else
-          echo "[*] vendored enable patch does not fit; using the family's own copy"
-        fi
         echo "Applying SUSFS enable patch to KernelSU (tiann) checkout (kernel/KernelSU/kernel)"
-        patch -p1 --forward < "$PATCH"
+        patch -p1 --forward < "$UPSTREAM"
         # A silently partial apply is the failure mode worth guarding: the
         # kernel then builds without SUSFS hooks and only fails much later.
         REJ="$(find . -name '*.rej' -print -quit)"
         if [ -n "$REJ" ]; then
-          echo "ERROR: $PATCH left rejects ($REJ)" >&2
+          echo "ERROR: $UPSTREAM left rejects ($REJ)" >&2
           exit 1
         fi
 
@@ -204,6 +176,8 @@ runs:
     - name: Enable SUSFS Kernel Configs
       if: inputs.enabled == 'true'
       uses: ./.github/actions/susfs-config
+      with:
+        version: ${{ inputs.version }}
 
     - name: Apply SUSFS Patches
       if: inputs.enabled == 'true'
